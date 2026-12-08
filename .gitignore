@@ -2,6 +2,9 @@ gitignore
 /node_modules
 CLAUDE.md
 
+#docker
+docker-compose.yml
+
 # Claude Code
 .claude/
 .claude.json
