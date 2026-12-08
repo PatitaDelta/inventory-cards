@@ -73,6 +73,19 @@ a.btn{display:inline-block;text-decoration:none;line-height:normal}
 .ban2{background:#f2d94e;color:#1a1500}
 .pts{background:var(--accent);color:#fff;border-radius:8px;font-size:.85rem}
 #list-legend .lb{position:static;display:inline-grid;vertical-align:middle;margin-right:6px;min-width:24px;height:24px}
+.chk{position:absolute;top:6px;left:6px;width:26px;height:26px;border-radius:6px;border:2px solid var(--line);background:#0a0c16cc;color:transparent;display:grid;place-items:center;font-weight:700}
+.tile.sel{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold)}
+.tile.sel .chk{background:var(--gold);border-color:var(--gold);color:#1a1200}
+.selbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{color:var(--muted);font-size:.9rem;padding:0;margin-bottom:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+label.pick{display:block;position:relative;color:var(--ink);font-size:.9rem}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+.pick span{display:flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;cursor:pointer}
+.pick input:checked+span{border-color:var(--gold);color:var(--gold);background:#252c4d}
+.pick input:focus-visible+span{outline:3px solid #8fa0e8;outline-offset:1px}
+#bulk{width:min(560px,94vw)}
 .tag{display:inline-block;background:#252c4d;color:var(--link);border-radius:999px;padding:1px 10px;font-size:.82rem;margin:2px 4px 2px 0}
 .empty{color:var(--muted);padding:12px 0 0}
 /* Diálogos */
@@ -99,15 +112,28 @@ label{display:grid;gap:4px;font-size:.9rem;color:var(--muted)}
 .flag{width:20px;height:15px;object-fit:cover;border-radius:2px;flex:none;display:inline-block}
 .lg{display:flex;align-items:center;gap:8px}
 .det{display:grid;grid-template-columns:200px 1fr;gap:22px}
-.det img{width:100%;border-radius:8px;display:block}
-.det-info{display:grid;gap:10px;align-content:start;max-height:75vh;overflow:auto}
+.det-img>img{width:100%;border-radius:8px;display:block}
+.det-info{display:grid;gap:10px;align-content:start;max-height:75vh;overflow:auto;position:relative}
 dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0}
 dt{color:var(--muted)}dd{margin:0}
 .note{margin:0;padding-left:10px;border-left:3px solid var(--gold)}
-.desc{margin:0;color:var(--muted);font-size:.92rem;white-space:pre-line}
+.desc{margin:0;color:var(--muted);font-size:.92rem;white-space:pre-line;text-align:justify}
+.lang{display:flex;align-items:center;gap:8px;font-size:.9rem;color:var(--muted)}
+.lang .flag{width:24px;height:18px;border-radius:3px}
 .step{display:flex;align-items:center;gap:10px;margin-right:auto}
 .step b{min-width:2ch;text-align:center;font-size:1.2rem}
-@media (max-width:560px){.det{grid-template-columns:1fr}.det-img{max-width:200px}}
+.qty-box{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px}
+.qty-box b{min-width:2ch;text-align:center;font-size:1.2rem}
+.actions{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.head h2{margin:0}
+.head .actions{flex:none}
+@media (max-width:560px){
+  .det{grid-template-columns:1fr}
+  .det-img{max-width:200px}
+  .head{flex-direction:column;align-items:stretch}
+  .head .actions{justify-content:flex-start}
+}
 @media (prefers-reduced-motion:no-preference){.res,.tile{transition:transform .15s,border-color .15s}.res:hover,.tile:hover{transform:translateY(-2px)}}
 </style>
 </head>
@@ -155,7 +181,14 @@ dt{color:var(--muted)}dd{margin:0}
     <div class="row">
       <input class="grow" id="filter" list="all-tags" placeholder="Filtrar por nombre, código de set o etiqueta">
       <datalist id="all-tags"></datalist>
+      <button class="btn alt" id="sel-toggle" aria-pressed="false">Seleccionar</button>
       <button class="btn" id="new">Añadir manualmente</button>
+    </div>
+    <div class="selbar" id="selbar" hidden>
+      <b id="sel-count">0 seleccionadas</b>
+      <button class="btn alt sm" id="sel-all">Seleccionar visibles</button>
+      <button class="btn alt sm" id="sel-none">Ninguna</button>
+      <button class="btn sm" id="sel-edit" disabled>Editar selección</button>
     </div>
     <div class="row" id="active-tag" hidden style="margin-top:10px">
       <span>Etiqueta:</span><span class="tag" id="active-tag-name"></span>
@@ -180,11 +213,48 @@ dt{color:var(--muted)}dd{margin:0}
   </form>
 </dialog>
 
+<dialog id="bulk">
+  <form id="bulk-form">
+    <h2>Editar <span id="bulk-n"></span></h2>
+    <p class="msg" style="margin:0">Lo que dejes en «No cambiar» no se toca.</p>
+    <fieldset>
+      <legend>Idioma</legend>
+      <div class="chips" id="b-lang"></div>
+    </fieldset>
+    <label>Estado
+      <select id="b-cond"><option value="">No cambiar</option><option>Mint</option><option>Near Mint</option><option>Excelente</option><option>Buena</option><option>Jugada</option><option>Mala</option></select>
+    </label>
+    <div class="two">
+      <label>Cantidad
+        <select id="b-qmode"><option value="">No cambiar</option><option value="set">Establecer en</option><option value="add">Sumar</option><option value="sub">Restar</option></select>
+      </label>
+      <label>Valor<input id="b-qval" type="number" min="1" value="1" disabled></label>
+    </div>
+    <div class="two">
+      <label>Etiquetas
+        <select id="b-tmode"><option value="">No cambiar</option><option value="add">Añadir</option><option value="remove">Quitar</option><option value="replace">Reemplazar todas</option></select>
+      </label>
+      <label>Etiquetas (con comas)<input id="b-tags" list="all-tags" disabled></label>
+    </div>
+    <p class="err" id="bulk-err" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="btn alt" id="bulk-cancel">Cancelar</button>
+      <button class="btn">Aplicar cambios</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="det"><div class="det" id="det-body"></div></dialog>
 
 <dialog id="dlg">
   <form id="card-form">
-    <h2 id="dlg-title">Añadir carta</h2>
+    <div class="head">
+      <h2 id="dlg-title">Añadir carta</h2>
+      <div class="actions">
+        <button type="button" class="btn alt" id="cancel">Cancelar</button>
+        <button class="btn">Guardar</button>
+      </div>
+    </div>
     <input type="hidden" id="f-id">
     <label>Nombre<input id="f-name" required></label>
     <div class="two">
@@ -193,7 +263,7 @@ dt{color:var(--muted)}dd{margin:0}
     </div>
     <datalist id="sets"></datalist><datalist id="rarities"></datalist>
     <div class="two">
-      <label>Cantidad<input id="f-qty" type="number" min="1" value="1" required></label>
+      <label>Cantidad<input id="f-qty" type="number" min="0" value="1" required></label>
       <label>Estado
         <select id="f-cond"><option>Mint</option><option selected>Near Mint</option><option>Excelente</option><option>Buena</option><option>Jugada</option><option>Mala</option></select>
       </label>
@@ -209,10 +279,6 @@ dt{color:var(--muted)}dd{margin:0}
     <label>Etiquetas (separadas por comas)<input id="f-tags" placeholder="mazo mago, para cambiar"></label>
     <label>Notas<textarea id="f-notes" rows="2"></textarea></label>
     <p class="err" id="form-err" role="alert"></p>
-    <div class="actions">
-      <button type="button" class="btn alt" id="cancel">Cancelar</button>
-      <button class="btn">Guardar</button>
-    </div>
   </form>
 </dialog>
 
@@ -227,7 +293,8 @@ const LANGS = [['EN', 'Inglés', 'gb'], ['ES', 'Español', 'es'], ['FR', 'Franc�
                ['PT', 'Portugués', 'pt'], ['JP', 'Japonés', 'jp'], ['KR', 'Coreano', 'kr'], ['CN', 'Chino', 'cn']];
 const langOf = code => LANGS.find(l => l[0] === code);
 const flag = cc => `<img class="flag" src="https://flagcdn.com/w20/${cc}.png" srcset="https://flagcdn.com/w40/${cc}.png 2x" width="20" height="15" alt="" referrerpolicy="no-referrer">`;
-let cards = [], found = [], currentSets = [], draft = {}, detId = null, activeTag = '';
+let cards = [], found = [], currentSets = [], draft = {}, detId = null, activeTag = '', selectMode = false, visibleIds = [];
+const selected = new Set();
 
 /* ---------- Llamadas a nuestro servidor (MySQL) ---------- */
 async function api(path, opts = {}) {
@@ -251,9 +318,12 @@ function render() {
   const f = $('#filter').value.trim().toLowerCase();
   const list = cards.filter(c => [c.name, c.set_code, c.tags, c.language, langOf(c.language)?.[1]].join(' ').toLowerCase().includes(f)
     && (!activeTag || splitTags(c.tags).some(t => t.toLowerCase() === activeTag)));
-  $('#grid').innerHTML = list.map(c => `<button class="tile" data-id="${c.id}" aria-label="${esc(c.name)}, ${c.quantity} copias${listText(c.ygo_id) ? ', ' + listText(c.ygo_id) : ''}">
+  visibleIds = list.map(c => c.id);
+  for (const id of [...selected]) if (!cards.some(c => c.id === id)) selected.delete(id);   // cartas que ya no existen
+  updateSelBar();
+  $('#grid').innerHTML = list.map(c => `<button class="tile${selected.has(c.id) ? ' sel' : ''}" data-id="${c.id}"${selectMode ? ` aria-pressed="${selected.has(c.id)}"` : ''} aria-label="${esc(c.name)}, ${c.quantity} copias${listText(c.ygo_id) ? ', ' + listText(c.ygo_id) : ''}">
     ${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="ph">${esc(c.name)}</span>`}
-    ${badge(c.ygo_id)}<b class="qty">${c.quantity}</b></button>`).join('');
+    ${selectMode ? '<span class="chk" aria-hidden="true">✓</span>' : ''}${badge(c.ygo_id)}<b class="qty">${c.quantity}</b></button>`).join('');
   $('#s-rows').textContent = cards.length;
   $('#s-copies').textContent = cards.reduce((n, c) => n + c.quantity, 0);
   const tags = [...new Set(cards.flatMap(c => splitTags(c.tags)))].sort();
@@ -264,31 +334,82 @@ function render() {
 $('#filter').addEventListener('input', render);
 
 /* ---------- Detalle de una carta ---------- */
+function getCategory(type) {
+  if (!type) return '';
+  if (/Monster/i.test(type)) return 'Monstruo';
+  if (/Spell/i.test(type)) return 'Mágica';
+  if (/Trap/i.test(type)) return 'Trampa';
+  return '';
+}
+function getSubcategory(typeline, cardType = '') {
+  if (!Array.isArray(typeline) || typeline.length === 0) return '';
+  const t = typeline.join(' ').toLowerCase();
+  const typeText = `${t} ${String(cardType).toLowerCase()}`;
+  const subs = [];
+  if (/\bspell\b/.test(typeText)) {
+    if (t.includes('normal')) subs.push('Normal');
+    if (t.includes('quick') || t.includes('play')) subs.push('Juego rápido');
+    if (t.includes('continuous')) subs.push('Continua');
+    if (t.includes('ritual')) subs.push('Ritual');
+    if (t.includes('equip')) subs.push('Equipo');
+    if (t.includes('field')) subs.push('Campo');
+  } else if (/\btrap\b/.test(typeText)) {
+    if (t.includes('normal')) subs.push('Normal');
+    if (t.includes('continuous')) subs.push('Continua');
+    if (t.includes('counter')) subs.push('Counter');
+  } else if (/\bmonster\b/.test(typeText)) {
+    if (t.includes('normal')) subs.push('Normal');
+    if (t.includes('effect')) subs.push('Efecto');
+    if (t.includes('fusion')) subs.push('Fusión');
+    if (t.includes('ritual')) subs.push('Ritual');
+    if (t.includes('pendulum')) subs.push('Péndulo');
+    if (t.includes('synchro')) subs.push('Sincronia');
+    if (t.includes('xyz')) subs.push('XYZ');
+    if (t.includes('link')) subs.push('Enlace');
+    if (t.includes('tuner')) subs.push('Cantante');
+    if (t.includes('gemini')) subs.push('Gemini');
+    if (t.includes('union')) subs.push('Unión');
+    if (t.includes('spirit')) subs.push('Spirit');
+    if (t.includes('flip')) subs.push('Volteo');
+    if (t.includes('toon')) subs.push('Toon');
+  }
+  return subs.join(', ');
+}
 function showDetail(id) {
   const c = cards.find(x => x.id == id); if (!c) return;
   detId = c.id;
   const L = langOf(c.language);
   const stats = c.atk != null || c.def_pts != null ? `${c.atk ?? '?'} / ${c.def_pts ?? '—'}` : '';
-  const rows = [['Tipo', c.type], ['Raza / subtipo', c.race], ['Atributo', c.attribute], ['Nivel', c.level], ['ATK / DEF', stats], [LISTS.find(l => l[0] === listMode)?.[1] ?? '', listText(c.ygo_id, true)],
-    ['Set', c.set_code], ['Rareza', c.rarity], ['Idioma', L?.[1], L ? flag(L[2]) : ''], ['Estado', c.card_condition]].filter(([, v]) => v != null && v !== '');
+  const rows = [['Categoría', getCategory(c.type)], ['Subcategoría', getSubcategory(c.type)], ['Tipo', c.race], ['Atributo', c.attribute], ['Nivel', c.level], ['Escala', c.scale], ['ATK / DEF', stats], ['Set', c.set_code], ['Rareza', c.rarity], ['Idioma', L?.[1], L ? flag(L[2]) : ''], ['Estado', c.card_condition]].filter(([, v]) => v != null && v !== '');
   $('#det-body').innerHTML = `
-    <div class="det-img">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" referrerpolicy="no-referrer">` : ''}</div>
+    <div class="det-img">${c.image ? `<img src="${esc(c.image)}" alt="${esc(c.name)}" referrerpolicy="no-referrer">` : ''}
+    ${c.quantity > 0 ? `<div class="qty-box"><button class="btn alt sm" data-act="minus">−</button><b>${c.quantity}</b><button class="btn alt sm" data-act="plus">+</button></div>` : ''}
+</div>
     <div class="det-info">
-      <h2>${esc(c.name)}</h2>
+      <div class="head">
+        <h2>${esc(c.name)}</h2>
+        <div class="actions">
+          <button class="btn alt" data-act="edit">✏️</button>
+          <button class="btn danger" data-act="del">🗑️</button>
+          <button class="btn alt" data-act="close">✕</button>
+        </div>
+      </div>
       <dl>${rows.map(([k, v, raw]) => `<dt>${k}</dt><dd${raw ? ' class="lg"' : ''}>${raw ?? ''}${esc(v)}</dd>`).join('')}</dl>
       ${c.tags ? `<div>${chips(c.tags)}</div>` : ''}
       ${c.notes ? `<p class="note">${esc(c.notes)}</p>` : ''}
       ${c.description ? `<p class="desc">${esc(c.description)}</p>` : ''}
-      <div class="actions">
-        <div class="step"><button class="btn alt sm" data-act="minus" aria-label="Quitar una copia" ${c.quantity <= 1 ? 'disabled' : ''}>−</button><b>${c.quantity}</b><button class="btn alt sm" data-act="plus" aria-label="Añadir una copia">+</button></div>
-        <button class="btn alt" data-act="edit">Editar</button>
-        <button class="btn danger" data-act="del">Borrar</button>
-        <button class="btn alt" data-act="close">Cerrar</button>
-      </div>
+      ${c.language ? `<p class="lang"><span class="flag" title="${langOf(c.language)?.[1]}"></span></p>` : ''}
     </div>`;
   if (!$('#det').open) $('#det').showModal();
 }
-$('#grid').addEventListener('click', e => { const t = e.target.closest('.tile'); if (t) showDetail(t.dataset.id); });
+$('#grid').addEventListener('click', e => {
+  const t = e.target.closest('.tile'); if (!t) return;
+  if (!selectMode) return showDetail(t.dataset.id);
+  const id = Number(t.dataset.id);                           // en modo selección, pulsar marca o desmarca la carta
+  selected.has(id) ? selected.delete(id) : selected.add(id);
+  t.classList.toggle('sel', selected.has(id)); t.setAttribute('aria-pressed', selected.has(id));
+  updateSelBar();
+});
 $('#det-body').addEventListener('click', async e => {
   const act = e.target.dataset.act; if (!act) return;
   const c = cards.find(x => x.id == detId);
@@ -296,6 +417,13 @@ $('#det-body').addEventListener('click', async e => {
     if (act === 'close') $('#det').close();
     if (act === 'edit') { $('#det').close(); openDlg(c); }
     if (act === 'del' && confirm('¿Borrar esta carta del inventario?')) { await api('/' + c.id, { method: 'DELETE' }); $('#det').close(); await load(); }
+    if (act === 'minus' && c.quantity <= 1) {
+      if (confirm(`Aviso: «${c.name}» se quedará a 0 copias y se eliminará del inventario. ¿Continuar?`)) {
+        await api('/' + c.id, { method: 'DELETE' }); $('#det').close(); await load();
+        $('#inv-msg').textContent = `«${c.name}» se eliminó del inventario porque su cantidad llegó a 0.`;
+      }
+      return;
+    }
     if (act === 'plus' || act === 'minus') {
       await api('/' + c.id, { method: 'PUT', body: JSON.stringify({ quantity: c.quantity + (act === 'plus' ? 1 : -1) }) });
       await load(); showDetail(c.id);
@@ -335,7 +463,7 @@ $('#search-form').addEventListener('submit', e => { e.preventDefault(); clearTim
 $('#results').addEventListener('click', e => {
   const i = e.target.dataset.add; if (i === undefined) return;
   const c = found[i];
-  draft = { ygo_id: c.id, type: c.type, race: c.race, attribute: c.attribute, level: c.level, atk: c.atk, def_pts: c.def,
+  draft = { ygo_id: c.id, type: c.type, race: c.race, attribute: c.attribute, level: c.level, atk: c.atk, def_pts: c.def, scale: c.scale,
             description: c.desc, image: c.card_images?.[0]?.image_url_small };
   openDlg({ name: c.name }, c.card_sets || []);
 });
@@ -360,7 +488,7 @@ function setLang(code) {
   code = code || '';
   const l = langOf(code);
   $('#f-lang').value = code;
-  langBtn.innerHTML = l ? `${flag(l[2])}<span>${l[1]}</span>` : '<span class="flag"></span><span>Sin especificar</span>';
+  langBtn.innerHTML = l ? flag(l[2]) : '<span class="flag"></span>';
   langList.querySelectorAll('li').forEach(li => li.setAttribute('aria-selected', li.dataset.code === code));
 }
 function openList() { langList.hidden = false; langBtn.setAttribute('aria-expanded', 'true'); (langList.querySelector('[aria-selected=true]') || langList.firstElementChild).focus(); }
@@ -387,8 +515,17 @@ $('#new').onclick = () => { draft = {}; openDlg(); };
 $('#card-form').addEventListener('submit', async e => {
   e.preventDefault();
   const v = id => $(id).value.trim(), id = v('#f-id');
-  const body = { name: v('#f-name'), set_code: v('#f-set'), rarity: v('#f-rarity'), quantity: parseInt($('#f-qty').value) || 1,
+  const body = { name: v('#f-name'), set_code: v('#f-set'), rarity: v('#f-rarity'), quantity: Number.isNaN(parseInt($('#f-qty').value)) ? 1 : parseInt($('#f-qty').value),
                  card_condition: $('#f-cond').value, language: $('#f-lang').value, tags: splitTags($('#f-tags').value).join(', '), notes: v('#f-notes') };
+  if (body.quantity <= 0) {                                   // cantidad 0: se elimina la carta, con aviso
+    if (!id) { $('#form-err').textContent = 'La cantidad debe ser 1 o más para añadir una carta.'; return; }
+    if (!confirm(`Aviso: con cantidad 0 «${body.name}» se eliminará del inventario. ¿Continuar?`)) return;
+    try {
+      await api('/' + id, { method: 'DELETE' }); $('#dlg').close(); await load();
+      $('#inv-msg').textContent = `«${body.name}» se eliminó del inventario porque su cantidad llegó a 0.`;
+    } catch (err) { $('#form-err').textContent = err.message; }
+    return;
+  }
   try {
     if (id) await api('/' + id, { method: 'PUT', body: JSON.stringify(body) });
     else { await api('', { method: 'POST', body: JSON.stringify({ ...draft, ...body }) }); $('#search-msg').textContent = `«${body.name}» añadida al inventario.`; }
@@ -495,6 +632,75 @@ $('#imp-form').addEventListener('click', async e => {
     $('#imp').close(); await load();
     $('#inv-msg').textContent = `Importadas ${out.imported} carta(s)` + (out.skipped ? `; ${out.skipped} omitidas por datos no válidos.` : '.');
   } catch (err) { $('#imp-err').textContent = err.message; }
+});
+
+/* ---------- Selección y edición en masa ---------- */
+function updateSelBar() {
+  const n = selected.size;
+  $('#sel-count').textContent = `${n} seleccionada${n === 1 ? '' : 's'}`;
+  $('#sel-edit').disabled = n === 0;
+}
+function setSelectMode(on) {
+  selectMode = on;
+  if (!on) selected.clear();
+  $('#sel-toggle').setAttribute('aria-pressed', on);
+  $('#sel-toggle').textContent = on ? 'Terminar selección' : 'Seleccionar';
+  $('#selbar').hidden = !on;
+  render();
+}
+$('#sel-toggle').onclick = () => setSelectMode(!selectMode);
+$('#sel-all').onclick = () => { visibleIds.forEach(id => selected.add(id)); render(); };
+$('#sel-none').onclick = () => { selected.clear(); render(); };
+$('#sel-edit').onclick = () => {
+  if (!selected.size) return;
+  $('#bulk-n').textContent = `${selected.size} carta${selected.size === 1 ? '' : 's'}`;
+  $('#bulk-form').reset();
+  $('#b-qval').disabled = true; $('#b-tags').disabled = true; $('#bulk-err').textContent = '';
+  $('#bulk').showModal();
+};
+$('#b-lang').innerHTML = [['__keep', 'No cambiar', null], ['', 'Sin especificar', null], ...LANGS].map(([c, n, cc]) =>
+  `<label class="pick"><input type="radio" name="b-lang" value="${c}"${c === '__keep' ? ' checked' : ''}><span>${cc ? flag(cc) : ''}${n}</span></label>`).join('');
+$('#b-qmode').onchange = e => { const m = e.target.value; $('#b-qval').disabled = !m; $('#b-qval').min = m === 'set' ? 0 : 1; };
+$('#b-tmode').onchange = e => { $('#b-tags').disabled = !e.target.value; };
+$('#bulk-cancel').onclick = () => $('#bulk').close();
+$('#bulk-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const fail = m => { $('#bulk-err').textContent = m; };
+  const body = { ids: [...selected] };
+  const lang = document.querySelector('input[name="b-lang"]:checked').value;
+  if (lang !== '__keep') body.language = lang;
+  if ($('#b-cond').value) body.card_condition = $('#b-cond').value;
+  const qm = $('#b-qmode').value;
+  if (qm) {
+    const v = parseInt($('#b-qval').value);
+    if (Number.isNaN(v) || v < (qm === 'set' ? 0 : 1)) return fail('Indica una cantidad válida.');
+    body.quantity = qm === 'set' ? { mode: 'set', value: v } : { mode: 'delta', value: qm === 'add' ? v : -v };
+  }
+  const tm = $('#b-tmode').value;
+  if (tm) {
+    const list = splitTags($('#b-tags').value);
+    if (tm !== 'replace' && !list.length) return fail('Escribe al menos una etiqueta.');
+    body.tags = { mode: tm, list };
+  }
+  if (Object.keys(body).length === 1) return fail('No has elegido ningún cambio.');
+  if (body.quantity) {                                        // aviso: las cartas que lleguen a 0 se eliminan
+    const q = body.quantity;
+    const gone = cards.filter(c => selected.has(c.id) && (q.mode === 'set' ? q.value : c.quantity + q.value) <= 0);
+    if (gone.length) {
+      const names = gone.slice(0, 8).map(c => '  · ' + c.name).join('\n') + (gone.length > 8 ? `\n  …y ${gone.length - 8} más` : '');
+      if (!confirm(`Aviso: ${gone.length} carta(s) se quedarán a 0 copias y se ELIMINARÁN del inventario:\n\n${names}\n\n¿Continuar?`)) return;
+    }
+  }
+  try {
+    const r = await fetch('/api/cards/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 401) { location.href = '/login'; return; }
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(out.error || `Error ${r.status}`);
+    $('#bulk').close(); setSelectMode(false); await load();
+    const del = out.deleted.length
+      ? ` Se eliminaron ${out.deleted.length} por quedarse sin copias: ${out.deleted.slice(0, 5).map(c => c.name).join(', ')}${out.deleted.length > 5 ? '…' : ''}.` : '';
+    $('#inv-msg').textContent = `Actualizadas ${out.updated} carta(s).${del}`;
+  } catch (err) { fail(err.message); }
 });
 
 /* ---------- Barra lateral de etiquetas (sale de las cartas guardadas en la BD) ---------- */

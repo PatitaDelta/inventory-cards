@@ -3,6 +3,7 @@ const express = require('express');
 const mysql = require('mysql2/promise');
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 
 const DB = process.env.DB_NAME || 'inventario_ygo';
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,14 +20,18 @@ const conn = {
   port: Number(process.env.DB_PORT) || 3306,
   user: process.env.DB_USER || 'root',
   password: process.env.DB_PASSWORD || '',
+  // Las bases gestionadas (Aiven, TiDB Cloud...) exigen conexión cifrada: DB_SSL=true y, si hace falta, DB_SSL_CA=ruta/al/ca.pem
+  ...(process.env.DB_SSL === 'true'
+    ? { ssl: process.env.DB_SSL_CA ? { ca: fs.readFileSync(process.env.DB_SSL_CA, 'utf8') } : { minVersion: 'TLSv1.2' } }
+    : {}),
 };
 
 // Campos que se pueden editar y campos que solo se guardan al crear la carta (vienen de la API)
 const EDITABLE = ['name', 'set_code', 'rarity', 'language', 'quantity', 'card_condition', 'tags', 'notes'];
 const LANGUAGES = ['EN', 'ES', 'FR', 'DE', 'IT', 'PT', 'JP', 'KR', 'CN'];
-const FROM_API = ['ygo_id', 'type', 'race', 'attribute', 'level', 'atk', 'def_pts', 'image', 'description'];
+const FROM_API = ['ygo_id', 'type', 'race', 'attribute', 'level', 'atk', 'def_pts', 'scale', 'image', 'description'];
 const ALL = [...EDITABLE, ...FROM_API];
-const INTS = ['ygo_id', 'level', 'atk', 'def_pts'];
+const INTS = ['ygo_id', 'level', 'atk', 'def_pts', 'scale'];
 const MAX = { name: 255, set_code: 100, rarity: 100, language: 5, card_condition: 50, tags: 500, notes: 5000,
               type: 100, race: 100, attribute: 50, image: 500, description: 5000 };
 
@@ -58,16 +63,21 @@ function clean(body, fields) {
 
 let pool;
 async function init() {
-  const root = await mysql.createConnection(conn);
-  await root.query(`CREATE DATABASE IF NOT EXISTS \`${DB}\` CHARACTER SET utf8mb4`);
-  await root.end();
+  try {
+    const root = await mysql.createConnection(conn);
+    await root.query(`CREATE DATABASE IF NOT EXISTS \`${DB}\` CHARACTER SET utf8mb4`);
+    await root.end();
+  } catch (e) {
+    // En bases gestionadas el usuario puede no tener permiso para crear bases: se usa la que ya exista en DB_NAME
+    console.warn('Aviso: no se pudo crear la base de datos:', e.message);
+  }
   pool = mysql.createPool({ ...conn, database: DB, connectionLimit: 5 });
   await pool.query(`CREATE TABLE IF NOT EXISTS cards (
     id INT AUTO_INCREMENT PRIMARY KEY,
     ygo_id INT NULL,
     name VARCHAR(255) NOT NULL,
     type VARCHAR(100), race VARCHAR(100), attribute VARCHAR(50),
-    level INT NULL, atk INT NULL, def_pts INT NULL,
+    level INT NULL, atk INT NULL, def_pts INT NULL, scale INT NULL,
     image VARCHAR(500), description TEXT,
     set_code VARCHAR(100), rarity VARCHAR(100), language VARCHAR(5) NULL,
     quantity INT NOT NULL DEFAULT 1,
@@ -78,9 +88,13 @@ async function init() {
   // Bases creadas con una versión anterior: añade la columna de idioma si falta
   const [cols] = await pool.query('SHOW COLUMNS FROM cards LIKE ?', ['language']);
   if (!cols.length) await pool.query('ALTER TABLE cards ADD COLUMN language VARCHAR(5) NULL AFTER rarity');
+  const [sc] = await pool.query('SHOW COLUMNS FROM cards LIKE ?', ['scale']);
+  if (!sc.length) await pool.query('ALTER TABLE cards ADD COLUMN scale INT NULL AFTER def_pts');
 }
 
 const app = express();
+// Detrás de Caddy/nginx (TRUST_PROXY=1) req.ip es la IP real del visitante; sin esto el bloqueo por intentos afectaría a todos a la vez
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 const h = fn => (req, res, next) => fn(req, res).catch(next);
 
 /* ---------- Login (un solo usuario, contraseña en APP_PASSWORD) ---------- */
@@ -132,7 +146,7 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/cards', h(async (req, res) => {
-  const [rows] = await pool.query('SELECT * FROM cards ORDER BY name, set_code');
+  const [rows] = await pool.query(`SELECT * FROM cards ORDER BY type IS NULL DESC, CASE WHEN type LIKE '%Monster%' THEN 1 WHEN type LIKE '%Spell%' THEN 2 WHEN type LIKE '%Trap%' THEN 3 ELSE 4 END, type, name`);
   res.json(rows);
 }));
 
@@ -156,6 +170,72 @@ app.put('/api/cards/:id', h(async (req, res) => {
 app.delete('/api/cards/:id', h(async (req, res) => {
   await pool.query('DELETE FROM cards WHERE id = ?', [req.params.id]);
   res.sendStatus(204);
+}));
+
+// Edición en masa: los mismos cambios para varias cartas. Si la cantidad llega a 0 la carta se elimina.
+const splitTags = t => String(t ?? '').split(',').map(x => x.trim()).filter(Boolean);
+const uniqueTags = list => { const seen = new Set(); return list.filter(t => { const k = t.toLowerCase(); return !seen.has(k) && seen.add(k); }); };
+function applyTags(current, mode, list) {
+  if (mode === 'replace') return uniqueTags(list);
+  if (mode === 'remove') { const keys = new Set(list.map(t => t.toLowerCase())); return splitTags(current).filter(t => !keys.has(t.toLowerCase())); }
+  return uniqueTags([...splitTags(current), ...list]);                   // add
+}
+app.post('/api/cards/bulk', h(async (req, res) => {
+  const b = req.body || {};
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isInteger))];
+  if (!ids.length) throw bad('No hay cartas seleccionadas.');
+  if (ids.length > 5000) throw bad('Demasiadas cartas a la vez.');
+
+  const changes = {};
+  if (b.language !== undefined) {
+    const l = b.language ? String(b.language).toUpperCase() : null;
+    if (l && !LANGUAGES.includes(l)) throw bad('Idioma no válido.');
+    changes.language = l;
+  }
+  if (b.card_condition !== undefined) changes.card_condition = String(b.card_condition).trim().slice(0, MAX.card_condition) || null;
+
+  const qty = b.quantity;
+  if (qty !== undefined) {
+    const v = Number(qty?.value);
+    if (!['set', 'delta'].includes(qty?.mode) || !Number.isInteger(v) || Math.abs(v) > 1000000
+        || (qty.mode === 'set' && v < 0) || (qty.mode === 'delta' && v === 0)) throw bad('Cantidad no válida.');
+  }
+  const tg = b.tags;
+  let tagList = [];
+  if (tg !== undefined) {
+    if (!['add', 'remove', 'replace'].includes(tg?.mode) || !Array.isArray(tg.list)) throw bad('Etiquetas no válidas.');
+    tagList = tg.list.map(t => String(t).trim().slice(0, 100)).filter(Boolean);
+    if (tg.mode !== 'replace' && !tagList.length) throw bad('Escribe al menos una etiqueta.');
+  }
+  if (!Object.keys(changes).length && qty === undefined && tg === undefined) throw bad('No hay cambios que aplicar.');
+
+  const c = await pool.getConnection();
+  try {
+    await c.beginTransaction();
+    const [rows] = await c.query('SELECT id, name, quantity, tags FROM cards WHERE id IN (?) FOR UPDATE', [ids]);
+    const deleted = [];
+    let updated = 0;
+    for (const r of rows) {
+      const q = qty === undefined ? r.quantity : qty.mode === 'set' ? qty.value : r.quantity + qty.value;
+      if (q <= 0) {                                              // cantidad 0 → se elimina la carta
+        await c.query('DELETE FROM cards WHERE id = ?', [r.id]);
+        deleted.push({ id: r.id, name: r.name });
+        continue;
+      }
+      const data = { ...changes };
+      if (qty !== undefined) data.quantity = q;
+      if (tg !== undefined) {
+        const t = applyTags(r.tags, tg.mode, tagList).join(', ');
+        if (t.length > MAX.tags) throw bad(`Las etiquetas de «${r.name}» superarían los ${MAX.tags} caracteres.`);
+        data.tags = t;
+      }
+      await c.query('UPDATE cards SET ? WHERE id = ?', [data, r.id]);
+      updated++;
+    }
+    await c.commit();
+    res.json({ updated, deleted });
+  } catch (e) { await c.rollback(); throw e; }
+  finally { c.release(); }
 }));
 
 // Exportar: ?format=json (copia completa), csv (Excel / Sheets) o ydk (lista de IDs para simuladores)

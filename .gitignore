@@ -1,1 +1,10 @@
+gitignore
 /node_modules
+CLAUDE.md
+
+# Claude Code
+.claude/
+.claude.json
+CLAUDE.local.md
+
+TODO.txt
