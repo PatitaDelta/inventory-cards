@@ -102,6 +102,8 @@ const h = fn => (req, res, next) => fn(req, res).catch(next);
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const fails = new Map();                                        // intentos fallidos por IP
+const MAX_ATTEMPTS = 3;
+const LOCK_MS = 24 * 60 * 60 * 1000;
 
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const okPass = p => crypto.timingSafeEqual(sha(p), sha(APP_PASSWORD));
@@ -122,19 +124,61 @@ function setCookie(req, res, value, maxAgeSeconds) {
 
 app.get('/login', (req, res) => validSession(req) ? res.redirect('/') : res.sendFile(path.join(__dirname, 'public', 'login.html')));
 app.post('/api/login', express.json({ limit: '1kb' }), (req, res) => {
+  const now = Date.now();
   const f = fails.get(req.ip);
-  if (f?.until > Date.now()) return res.status(429).json({ error: 'Demasiados intentos. Espera unos minutos.' });
-  if (!okPass(req.body?.password ?? '')) {
-    if (fails.size > 1000) fails.clear();
-    const n = (f?.n || 0) + 1;
-    fails.set(req.ip, n >= 5 ? { n: 0, until: Date.now() + 15 * 60 * 1000 } : { n });   // 5 fallos = 15 min bloqueado
-    return res.status(401).json({ error: 'Contraseña incorrecta.' });
+  if (f?.until > now) {
+    const restante = formatRemaining(f.until - now);
+    return res.status(429).json({
+      error: `Demasiados intentos fallidos. Acceso bloqueado durante 24 h (queda aprox. ${restante}).`,
+      locked: true,
+      retryAfterMs: f.until - now,
+    });
   }
+  if (f?.until && f.until <= now) {
+    fails.delete(req.ip);
+  }
+
+  if (!okPass(req.body?.password ?? '')) {
+    if (fails.size > 1000) pruneExpiredFails();
+    const n = (f?.n || 0) + 1;
+    if (n >= MAX_ATTEMPTS) {
+      const until = Date.now() + LOCK_MS;
+      fails.set(req.ip, { n: 0, until });
+      return res.status(429).json({
+        error: 'Has superado los 3 intentos permitidos. Acceso bloqueado durante 24 horas.',
+        locked: true,
+        retryAfterMs: LOCK_MS,
+      });
+    }
+    fails.set(req.ip, { n });
+    const restantes = MAX_ATTEMPTS - n;
+    return res.status(401).json({
+      error: `Contraseña incorrecta. Te ${restantes === 1 ? 'queda 1 intento' : `quedan ${restantes} intentos`}.`,
+      locked: false,
+    });
+  }
+
   fails.delete(req.ip);
   setCookie(req, res, newToken(), SESSION_MS / 1000);
   res.json({ ok: true });
 });
 app.post('/api/logout', (req, res) => { setCookie(req, res, '', 0); res.json({ ok: true }); });
+
+function pruneExpiredFails() {
+  const now = Date.now();
+  for (const [ip, entry] of fails.entries()) {
+    if (entry.until && entry.until <= now) fails.delete(ip);
+  }
+}
+
+function formatRemaining(ms) {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0 && minutes > 0) return `${hours} h y ${minutes} min`;
+  if (hours > 0) return `${hours} h`;
+  return `${minutes} min`;
+}
 
 // Todo lo que viene después exige sesión
 app.use((req, res, next) => {

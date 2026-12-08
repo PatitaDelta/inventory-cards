@@ -17,14 +17,14 @@ label{color:var(--muted);font-size:.9rem}
 input{width:100%;font:inherit;color:inherit;padding:10px 12px;margin-top:4px;border:1px solid var(--line);border-radius:6px;background:var(--field)}
 input:focus-visible,button:focus-visible{outline:3px solid #8fa0e8;outline-offset:1px}
 button{cursor:pointer;border:1px solid var(--accent);background:var(--accent);color:#fff;padding:10px 16px;border-radius:6px;font:600 1rem "Barlow Semi Condensed",sans-serif}
-button:disabled{opacity:.5;cursor:default}
+button:disabled,input:disabled{opacity:.5;cursor:default}
 .err{color:var(--danger);min-height:1.4em;margin:0}
 </style>
 </head>
 <body>
 <form id="f">
   <h1>Inventario de cartas Yu-Gi-Oh!</h1>
-  <p>Introduce tu contraseña para entrar.</p>
+  <p>Introduce tu contraseña para entrar (máximo 3 intentos; tras ello se bloquea 24 h).</p>
   <div>
     <label for="p">Contraseña</label>
     <input id="p" type="password" autocomplete="current-password" required autofocus>
@@ -33,19 +33,37 @@ button:disabled{opacity:.5;cursor:default}
   <button id="go">Entrar</button>
 </form>
 <script>
-document.getElementById('f').addEventListener('submit', async e => {
-  e.preventDefault();
-  const err = document.getElementById('err'), go = document.getElementById('go');
-  err.textContent = ''; go.disabled = true;
-  try {
-    const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: document.getElementById('p').value }) });
-    if (r.ok) { location.href = '/'; return; }
-    err.textContent = (await r.json().catch(() => ({}))).error || 'No se pudo iniciar sesión.';
-  } catch { err.textContent = 'No se pudo conectar con el servidor.'; }
-  go.disabled = false;
-  document.getElementById('p').select();
-});
+  document.getElementById('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = document.getElementById('err');
+    const go = document.getElementById('go');
+    const passInput = document.getElementById('p');
+    err.textContent = '';
+    go.disabled = true;
+
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passInput.value })
+      });
+      if (r.ok) { location.href = '/'; return; }
+
+      const data = await r.json().catch(() => ({}));
+      err.textContent = data.error || 'No se pudo iniciar sesión.';
+
+      if (r.status === 429 || data.locked) {
+        passInput.disabled = true;
+        go.disabled = true;
+        return;
+      }
+    } catch {
+      err.textContent = 'No se pudo conectar con el servidor.';
+    }
+
+    go.disabled = false;
+    passInput.select();
+  });
 </script>
 </body>
 </html>
