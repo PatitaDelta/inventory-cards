@@ -146,7 +146,52 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/cards', h(async (req, res) => {
-  const [rows] = await pool.query(`SELECT * FROM cards ORDER BY type IS NULL DESC, CASE WHEN type LIKE '%Monster%' THEN 1 WHEN type LIKE '%Spell%' THEN 2 WHEN type LIKE '%Trap%' THEN 3 ELSE 4 END, type, name`);
+  const [rows] = await pool.query(`SELECT * FROM cards ORDER BY
+    CASE
+      WHEN type LIKE '%Monster%' THEN 1
+      WHEN type LIKE '%Spell%' THEN 2
+      WHEN type LIKE '%Trap%' THEN 3
+      ELSE 4
+    END,
+    CASE
+      WHEN type LIKE '%Monster%' THEN
+        CASE
+          WHEN type LIKE '%Normal%' THEN 1
+          WHEN type LIKE '%Effect%' THEN 2
+          WHEN type LIKE '%Ritual%' THEN 3
+          WHEN type LIKE '%Pendulum%' OR type LIKE '%Péndulo%' THEN 4
+          WHEN type LIKE '%Fusion%' OR type LIKE '%Fusión%' THEN 5
+          WHEN type LIKE '%Synchro%' OR type LIKE '%Sincronia%' THEN 6
+          WHEN type LIKE '%XYZ%' THEN 7
+          WHEN type LIKE '%Link%' OR type LIKE '%Enlace%' THEN 8
+          ELSE 9
+        END
+      ELSE 0
+    END,
+    CASE
+      WHEN type LIKE '%Spell%' THEN
+        CASE
+          WHEN type LIKE '%Normal%' THEN 1
+          WHEN type LIKE '%Quick%' OR type LIKE '%Juego rápido%' THEN 2
+          WHEN type LIKE '%Continuous%' OR type LIKE '%Continua%' THEN 3
+          WHEN type LIKE '%Ritual%' THEN 4
+          WHEN type LIKE '%Equip%' OR type LIKE '%Equipo%' THEN 5
+          WHEN type LIKE '%Field%' OR type LIKE '%Campo%' THEN 6
+          ELSE 7
+        END
+      ELSE 0
+    END,
+    CASE
+      WHEN type LIKE '%Trap%' THEN
+        CASE
+          WHEN type LIKE '%Normal%' THEN 1
+          WHEN type LIKE '%Continuous%' OR type LIKE '%Continua%' THEN 2
+          WHEN type LIKE '%Counter%' THEN 3
+          ELSE 4
+        END
+      ELSE 0
+    END,
+    name`);
   res.json(rows);
 }));
 
